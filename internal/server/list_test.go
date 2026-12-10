@@ -45,7 +45,8 @@ func TestListAnswersEveryRowFieldInItsJSONShape(t *testing.T) {
 	env := newSessionsEnvWith(t, failingBlobs{}, &oneSession{}, listedMeta{
 		{ID: id("mac", "s1"), UploadedAt: at, LastActivityAt: at.Add(-time.Hour), Name: p("review"), AgentVersion: p("0.12.0"), Tags: []string{"b", "a"},
 			Scenario: p("code-writer"), Project: p("jarvis"),
-			Metrics: &metadata.MetricsSummary{Tokens: sessionparser.Tokens{Input: 1, Output: 2, CacheRead: 3, CacheWrite: 4}, CostUSD: 0.5, Turns: 6}},
+			Usage:   &metadata.Usage{Tokens: sessionparser.Tokens{Input: 1, Output: 2, CacheRead: 3, CacheWrite: 4}, CostUSD: 0.5},
+			Metrics: &metadata.MetricsSummary{Turns: 6}},
 		{ID: id("mac", "s2"), UploadedAt: at, LastActivityAt: at, Tags: []string{}},
 		{ID: id("mac", "s3"), UploadedAt: at, LastActivityAt: at},
 	})
@@ -56,11 +57,11 @@ func TestListAnswersEveryRowFieldInItsJSONShape(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"sessions": [
 		{"machineId": "mac", "sessionId": "s1", "uploadedAt": "2026-11-16T09:00:00.123Z", "lastActivityAt": "2026-11-16T08:00:00.123Z",
 		 "name": "review", "tags": ["b", "a"], "agentVersion": "0.12.0", "scenario": "code-writer", "project": "jarvis",
-		 "metrics": {"tokens": {"input": 1, "output": 2, "cacheRead": 3, "cacheWrite": 4}, "costUsd": 0.5, "turns": 6}},
+		 "usage": {"tokens": {"input": 1, "output": 2, "cacheRead": 3, "cacheWrite": 4}, "costUsd": 0.5}, "metrics": {"turns": 6}},
 		{"machineId": "mac", "sessionId": "s2", "uploadedAt": "2026-11-16T09:00:00.123Z", "lastActivityAt": "2026-11-16T09:00:00.123Z",
-		 "name": null, "tags": [], "agentVersion": null, "scenario": null, "project": null, "metrics": null},
+		 "name": null, "tags": [], "agentVersion": null, "scenario": null, "project": null, "usage": null, "metrics": null},
 		{"machineId": "mac", "sessionId": "s3", "uploadedAt": "2026-11-16T09:00:00.123Z", "lastActivityAt": "2026-11-16T09:00:00.123Z",
-		 "name": null, "tags": null, "agentVersion": null, "scenario": null, "project": null, "metrics": null}
+		 "name": null, "tags": null, "agentVersion": null, "scenario": null, "project": null, "usage": null, "metrics": null}
 	]}`), &want); err != nil {
 		t.Fatal(err)
 	}
@@ -93,17 +94,20 @@ func TestListShowsEveryUploadedSessionNewestFirst(t *testing.T) {
 	}
 	r := rows[1]
 	if r["uploadedAt"] != env.now.Add(-time.Minute).Format("2006-01-02T15:04:05Z07:00") ||
-		!reflect.DeepEqual(r["tags"], []any{"helloworld"}) || r["metrics"] == nil {
-		t.Errorf("row = %v, want the upload time, tags [helloworld] and metrics", r)
+		!reflect.DeepEqual(r["tags"], []any{"helloworld"}) || r["metrics"] == nil || r["usage"] == nil {
+		t.Errorf("row = %v, want the upload time, tags [helloworld], usage and metrics", r)
 	}
 	stored, err := env.meta(t, "mac", tagsID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	m := r["metrics"].(map[string]any)
-	if m["turns"] != float64(stored.Metrics.Turns) || m["costUsd"] != stored.Metrics.CostUSD ||
-		m["tokens"].(map[string]any)["input"] != float64(stored.Metrics.Tokens.Input) {
+	if m["turns"] != float64(stored.Metrics.Turns) {
 		t.Errorf("row metrics = %v, want the stored totals %+v", m, stored.Metrics)
+	}
+	u := r["usage"].(map[string]any)
+	if u["costUsd"] != stored.Usage.CostUSD || u["tokens"].(map[string]any)["input"] != float64(stored.Usage.Tokens.Input) {
+		t.Errorf("row usage = %v, want the stored usage %+v", u, stored.Usage)
 	}
 	if named := rows[0]; named["name"] != "subagent a2 (demo)" {
 		t.Errorf("row = %v, want the session name", named)

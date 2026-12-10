@@ -57,9 +57,10 @@ func TestMetaAnswersEveryFieldInItsJSONShape(t *testing.T) {
 			Models:  []sessionparser.ModelChange{{Provider: "anthropic", ModelID: "claude", At: at}},
 			Errors:  []sessionparser.AgentError{{Message: "boom", At: at}},
 		},
+		Usage: &metadata.Usage{Tokens: sessionparser.Tokens{Input: 1, Output: 2, CacheRead: 3, CacheWrite: 4}, CostUSD: 0.5},
 		Metrics: &sessionparser.Metrics{
-			Tokens:  sessionparser.Tokens{Input: 1, Output: 2, CacheRead: 3, CacheWrite: 4},
-			CostUSD: 0.5, Turns: 6,
+			Version: 1, Tokens: &sessionparser.Tokens{Input: 10, Output: 20, CacheRead: 30, CacheWrite: 40}, CostUSD: f(5),
+			Turns:              6,
 			Model:              sessionparser.ModelMetrics{Calls: 7, TTFTMsP50: f(8.5), LatencyMsP50: f(9), LatencyMsMax: nil},
 			Tools:              map[string]sessionparser.ToolMetrics{"bash": {Calls: 2, Errors: 1, MsP50: 3.5, MsMax: 4}},
 			Compactions:        1,
@@ -85,9 +86,9 @@ func TestMetaAnswersEveryFieldInItsJSONShape(t *testing.T) {
 			"models": [{"provider": "anthropic", "modelId": "claude", "at": "2026-11-16T09:00:00.123Z"}],
 			"errors": [{"message": "boom", "at": "2026-11-16T09:00:00.123Z"}]
 		},
+		"usage": {"tokens": {"input": 1, "output": 2, "cacheRead": 3, "cacheWrite": 4}, "costUsd": 0.5},
 		"metrics": {
-			"tokens": {"input": 1, "output": 2, "cacheRead": 3, "cacheWrite": 4},
-			"costUsd": 0.5, "turns": 6,
+			"turns": 6,
 			"model": {"calls": 7, "ttftMsP50": 8.5, "latencyMsP50": 9, "latencyMsMax": null},
 			"tools": {"bash": {"calls": 2, "errors": 1, "msP50": 3.5, "msMax": 4}},
 			"compactions": 1, "contextPeakPercent": 42.5,
@@ -119,8 +120,10 @@ func TestMetaAnswersAbsentPartsAsNullAndEmptyLists(t *testing.T) {
 			t.Errorf("metadata.%s = %v, want []", k, md[k])
 		}
 	}
-	if v, ok := got["metrics"]; !ok || v != nil {
-		t.Errorf("metrics = %v (present %v), want null", v, ok)
+	for _, k := range []string{"usage", "metrics"} {
+		if v, ok := got[k]; !ok || v != nil {
+			t.Errorf("%s = %v (present %v), want null", k, v, ok)
+		}
 	}
 }
 

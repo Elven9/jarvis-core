@@ -106,6 +106,7 @@ func TestReadParsedAnswersEveryFieldInItsJSONShape(t *testing.T) {
 				Kind: sessionparser.ProjectRemote, Provider: "github", Repo: "o/r", Path: "", Tag: "v1", Commit: "abc",
 			}},
 		},
+		Usage: sessionparser.UsageTotals{Total: sessionparser.Usage{Input: 1, Output: 2, CacheRead: 3, CacheWrite: 4, TotalTokens: 10, Cost: sessionparser.UsageCost{Input: 0.25, Total: 0.5}}},
 		Metrics: &sessionparser.Metrics{
 			Turns: 1, At: at,
 			Samples: sessionparser.Samples{TTFTMs: []float64{1}, ToolMs: map[string][]float64{"read": {2}}},
@@ -152,9 +153,9 @@ func TestReadParsedAnswersEveryFieldInItsJSONShape(t *testing.T) {
 			"project": {"name": "jarvis", "at": "2026-11-16T09:00:00.123Z", "source": {
 				"kind": "remote", "dir": null, "provider": "github", "repo": "o/r", "path": "", "tag": "v1", "commit": "abc"}}
 		},
+		"usage": {"tokens": {"input": 1, "output": 2, "cacheRead": 3, "cacheWrite": 4}, "costUsd": 0.5},
 		"metrics": {
-			"tokens": {"input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0},
-			"costUsd": 0, "turns": 1,
+			"turns": 1,
 			"model": {"calls": 0, "ttftMsP50": null, "latencyMsP50": null, "latencyMsMax": null},
 			"tools": {}, "compactions": 0, "contextPeakPercent": null, "cacheMisses": [],
 			"entries": 0, "entryId": "", "at": "2026-11-16T09:00:00.123Z",

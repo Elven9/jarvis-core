@@ -47,6 +47,29 @@ func TestParseReturnsMetadataOfEveryGoldenFile(t *testing.T) {
 	}
 }
 
+func TestParseReturnsTheUsageOfTheWholeFile(t *testing.T) {
+	for _, f := range goldens.All() {
+		t.Run(f.Name, func(t *testing.T) {
+			sid := goldenID(t, f.Data)
+			m, err := metadata.Parse(bytes.NewReader(f.Data), id(t, sid))
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			s, err := sessionparser.Parse(bytes.NewReader(f.Data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			totals, err := s.UsageTotals()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := metadata.UsageOf(totals.Total); m.Usage == nil || *m.Usage != want {
+				t.Errorf("Usage = %+v, want the whole file's %+v", m.Usage, want)
+			}
+		})
+	}
+}
+
 func TestParseRejectsInvalidSessions(t *testing.T) {
 	cases := map[string]string{
 		"not JSON":               "hello\n",
@@ -59,6 +82,7 @@ func TestParseRejectsInvalidSessions(t *testing.T) {
 		"header ID differs case": strings.Replace(header, `"id":"s1"`, `"id":"S1"`, 1),
 		"invalid tool calls":     header + orphanResult,
 		"unknown project":        header + custom("pi-agent.project", `{"version":99,"name":"p"}`),
+		"invalid usage entry":    header + `{"type":"usage","id":"e1","parentId":null,"timestamp":"2026-11-16T09:00:01.000Z","provider":"p","model":"m","usage":{}}` + "\n",
 	}
 	for name, file := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -91,12 +115,13 @@ func TestParseAllReturnsEveryGroupOfEveryGoldenFile(t *testing.T) {
 			}
 			md, _ := s.Metadata()
 			metrics, _ := s.Metrics()
+			usage, _ := s.UsageTotals()
 			calls, _ := s.ToolCalls()
 			subagents, _ := s.Subagents()
 			skills, _ := s.Skills()
 			instructions, _ := s.ProjectInstructions()
 			want := metadata.Parsed{
-				ID: id(t, sid), Metadata: *md, Metrics: metrics, ToolCalls: calls, Subagents: subagents,
+				ID: id(t, sid), Metadata: *md, Metrics: metrics, Usage: *usage, ToolCalls: calls, Subagents: subagents,
 				Skills: *skills, ProjectInstructions: *instructions, ParserVersion: metadata.ParserVersion(),
 			}
 			if !reflect.DeepEqual(got, want) {

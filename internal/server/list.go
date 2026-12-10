@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"time"
 
-	sessionparser "github.com/Elven9/pi-agent/go/pkg/session-parser"
 	"github.com/gofiber/fiber/v3"
 )
 
@@ -27,9 +26,10 @@ func (s *Sessions) list(c fiber.Ctx) error {
 			AgentVersion:   sm.AgentVersion,
 			Scenario:       sm.Scenario,
 			Project:        sm.Project,
+			Usage:          toUsageJSON(sm.Usage),
 		}
 		if m := sm.Metrics; m != nil {
-			row.Metrics = &rowMetricsJSON{Tokens: m.Tokens, CostUSD: m.CostUSD, Turns: m.Turns}
+			row.Metrics = &rowMetricsJSON{Turns: m.Turns}
 		}
 		out.Sessions = append(out.Sessions, row)
 	}
@@ -53,11 +53,10 @@ type sessionRowJSON struct {
 	AgentVersion   *string         `json:"agentVersion"`
 	Scenario       *string         `json:"scenario"`
 	Project        *string         `json:"project"` // the project's name
+	Usage          *usageJSON      `json:"usage"`   // null when none is stored
 	Metrics        *rowMetricsJSON `json:"metrics"` // null for a session without metrics
 }
 
 type rowMetricsJSON struct {
-	Tokens  sessionparser.Tokens `json:"tokens"`
-	CostUSD float64              `json:"costUsd"`
-	Turns   int                  `json:"turns"`
+	Turns int `json:"turns"`
 }

@@ -17,6 +17,7 @@ type parsed struct {
 	subagents []sessionparser.Subagent
 	skills    *sessionparser.Skills
 	pi        *sessionparser.ProjectInstructions
+	usage     *sessionparser.UsageTotals
 }
 
 func parseAll(t *testing.T, f goldens.File) parsed {
@@ -29,14 +30,15 @@ func parseAll(t *testing.T, f goldens.File) parsed {
 		t.Errorf("%s: header has no session ID", f.Name)
 	}
 	var p parsed
-	var errs [6]error
+	var errs [7]error
 	p.md, errs[0] = s.Metadata()
 	p.metrics, errs[1] = s.Metrics()
 	p.calls, errs[2] = s.ToolCalls()
 	p.subagents, errs[3] = s.Subagents()
 	p.skills, errs[4] = s.Skills()
 	p.pi, errs[5] = s.ProjectInstructions()
-	for i, group := range []string{"Metadata", "Metrics", "ToolCalls", "Subagents", "Skills", "ProjectInstructions"} {
+	p.usage, errs[6] = s.UsageTotals()
+	for i, group := range []string{"Metadata", "Metrics", "ToolCalls", "Subagents", "Skills", "ProjectInstructions", "UsageTotals"} {
 		if errs[i] != nil {
 			t.Fatalf("%s: %s: %v", f.Name, group, errs[i])
 		}
@@ -60,6 +62,9 @@ func TestGoldenFilesCoverEveryParsedPart(t *testing.T) {
 		p := parseAll(t, f)
 		md := p.md
 		has["metrics"] = has["metrics"] || p.metrics != nil
+		has["metrics version 1"] = has["metrics version 1"] || (p.metrics != nil && p.metrics.Version == sessionparser.MetricsVersionWithTotals)
+		has["metrics version 2"] = has["metrics version 2"] || (p.metrics != nil && p.metrics.Version == 2)
+		has["subagent usage"] = has["subagent usage"] || p.usage.Subagents.TotalTokens > 0
 		has["no metrics"] = has["no metrics"] || p.metrics == nil
 		has["name"] = has["name"] || md.Name != nil
 		has["tags"] = has["tags"] || (md.Tags != nil && len(md.Tags.Tags) > 0)
@@ -79,7 +84,7 @@ func TestGoldenFilesCoverEveryParsedPart(t *testing.T) {
 		}
 	}
 	for _, part := range []string{
-		"metrics", "no metrics", "name", "tags", "agent version", "scenario", "project",
+		"metrics", "metrics version 1", "metrics version 2", "subagent usage", "no metrics", "name", "tags", "agent version", "scenario", "project",
 		"codemode intent", "subagent result", "skill load", "project instruction", "instruction read",
 	} {
 		if !has[part] {

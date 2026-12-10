@@ -16,7 +16,7 @@ import (
 )
 
 // Store keeps session metadata in the session_metadata table and its child tables
-// (tags, project, models, errors, metrics, tool metrics, cache misses).
+// (tags, project, models, errors, usage, metrics, tool metrics, cache misses).
 // Times are stored as unix milliseconds.
 type Store struct {
 	db *sql.DB
@@ -124,6 +124,15 @@ func replace(ctx context.Context, tx execer, m metadata.Meta) error {
 			return fmt.Errorf("insert error: %w", err)
 		}
 	}
+	if u := m.Usage; u != nil {
+		if _, err := tx.ExecContext(ctx, `
+			INSERT INTO session_usage (type, machine_id, session_id, tokens_input, tokens_output,
+				tokens_cache_read, tokens_cache_write, cost_usd)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+			append(k, u.Tokens.Input, u.Tokens.Output, u.Tokens.CacheRead, u.Tokens.CacheWrite, u.CostUSD)...); err != nil {
+			return fmt.Errorf("insert usage: %w", err)
+		}
+	}
 	if m.Metrics != nil {
 		if err := insertMetrics(ctx, tx, k, m.Metrics); err != nil {
 			return err
@@ -132,13 +141,18 @@ func replace(ctx context.Context, tx execer, m metadata.Meta) error {
 	return nil
 }
 
+// insertMetrics stores the totals; the token and cost totals are NULL for a version 2 entry.
 func insertMetrics(ctx context.Context, tx execer, k []any, mt *sessionparser.Metrics) error {
+	var input, output, cacheRead, cacheWrite *int
+	if t := mt.Tokens; t != nil {
+		input, output, cacheRead, cacheWrite = &t.Input, &t.Output, &t.CacheRead, &t.CacheWrite
+	}
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO session_metrics (type, machine_id, session_id, tokens_input, tokens_output,
+		INSERT INTO session_metrics (type, machine_id, session_id, version, tokens_input, tokens_output,
 			tokens_cache_read, tokens_cache_write, cost_usd, turns, model_calls, ttft_ms_p50,
 			latency_ms_p50, latency_ms_max, compactions, context_peak_percent, entries, entry_id, at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		append(k, mt.Tokens.Input, mt.Tokens.Output, mt.Tokens.CacheRead, mt.Tokens.CacheWrite,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		append(k, mt.Version, input, output, cacheRead, cacheWrite,
 			mt.CostUSD, mt.Turns, mt.Model.Calls, mt.Model.TTFTMsP50, mt.Model.LatencyMsP50,
 			mt.Model.LatencyMsMax, mt.Compactions, mt.ContextPeakPercent, mt.Entries, mt.EntryID,
 			mt.At.UnixMilli())...); err != nil {
@@ -262,7 +276,49 @@ func get(ctx context.Context, q querier, id session.ID) (metadata.Meta, error) {
 	if m.Metrics, err = getMetrics(ctx, q, k); err != nil {
 		return metadata.Meta{}, fmt.Errorf("metrics: %w", err)
 	}
+	if m.Usage, err = getUsage(ctx, q, k); err != nil {
+		return metadata.Meta{}, fmt.Errorf("usage: %w", err)
+	}
+	if m.Usage == nil {
+		m.Usage = metadata.UsageFromMetrics(m.Metrics)
+	}
 	return m, nil
+}
+
+// getUsage returns nil when the session has no usage row.
+func getUsage(ctx context.Context, q querier, k []any) (*metadata.Usage, error) {
+	var u metadata.Usage
+	err := q.QueryRowContext(ctx, `
+		SELECT tokens_input, tokens_output, tokens_cache_read, tokens_cache_write, cost_usd
+		FROM session_usage WHERE type = ? AND machine_id = ? AND session_id = ?`, k...).
+		Scan(&u.Tokens.Input, &u.Tokens.Output, &u.Tokens.CacheRead, &u.Tokens.CacheWrite, &u.CostUSD)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &u, nil
+}
+
+// totals scans nullable token and cost totals; nil when NULL.
+type totals struct {
+	input, output, cacheRead, cacheWrite sql.Null[int]
+	cost                                 sql.Null[float64]
+}
+
+func (t *totals) dest() []any {
+	return []any{&t.input, &t.output, &t.cacheRead, &t.cacheWrite, &t.cost}
+}
+
+func (t *totals) usage() *metadata.Usage {
+	if !t.input.Valid {
+		return nil
+	}
+	return &metadata.Usage{
+		Tokens:  sessionparser.Tokens{Input: t.input.V, Output: t.output.V, CacheRead: t.cacheRead.V, CacheWrite: t.cacheWrite.V},
+		CostUSD: t.cost.V,
+	}
 }
 
 // getProject returns nil when the session has no project row.
@@ -291,17 +347,17 @@ func getProject(ctx context.Context, q querier, k []any) (*sessionparser.Project
 func getMetrics(ctx context.Context, q querier, k []any) (*sessionparser.Metrics, error) {
 	var (
 		mt sessionparser.Metrics
+		tt totals
 		at int64
 	)
 	err := q.QueryRowContext(ctx, `
-		SELECT tokens_input, tokens_output, tokens_cache_read, tokens_cache_write, cost_usd, turns,
+		SELECT tokens_input, tokens_output, tokens_cache_read, tokens_cache_write, cost_usd, version, turns,
 			model_calls, ttft_ms_p50, latency_ms_p50, latency_ms_max, compactions,
 			context_peak_percent, entries, entry_id, at
 		FROM session_metrics WHERE type = ? AND machine_id = ? AND session_id = ?`, k...).
-		Scan(&mt.Tokens.Input, &mt.Tokens.Output, &mt.Tokens.CacheRead, &mt.Tokens.CacheWrite,
-			&mt.CostUSD, &mt.Turns, &mt.Model.Calls, &mt.Model.TTFTMsP50, &mt.Model.LatencyMsP50,
+		Scan(append(tt.dest(), &mt.Version, &mt.Turns, &mt.Model.Calls, &mt.Model.TTFTMsP50, &mt.Model.LatencyMsP50,
 			&mt.Model.LatencyMsMax, &mt.Compactions, &mt.ContextPeakPercent, &mt.Entries,
-			&mt.EntryID, &at)
+			&mt.EntryID, &at)...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -309,6 +365,9 @@ func getMetrics(ctx context.Context, q querier, k []any) (*sessionparser.Metrics
 		return nil, err
 	}
 	mt.At = fromMilli(at)
+	if u := tt.usage(); u != nil {
+		mt.Tokens, mt.CostUSD = &u.Tokens, &u.CostUSD
+	}
 
 	err = queryEach(ctx, q, `SELECT tool, calls, errors, ms_p50, ms_max FROM session_tool_metrics
 		WHERE type = ? AND machine_id = ? AND session_id = ?`, k,
@@ -344,8 +403,8 @@ func getMetrics(ctx context.Context, q querier, k []any) (*sessionparser.Metrics
 }
 
 // List reads every session's summary in one query: its metadata joined with its session
-// record (the upload time), its project, its metrics totals and its tags (as a JSON array in
-// position order).
+// record (the upload time), its project, its usage (else its metrics' totals), its metrics
+// turns and its tags (as a JSON array in position order).
 func (s *Store) List(ctx context.Context) ([]metadata.Summary, error) {
 	out := []metadata.Summary{}
 	err := queryEach(ctx, s.db, `
@@ -356,12 +415,15 @@ func (s *Store) List(ctx context.Context) ([]metadata.Summary, error) {
 				SELECT tag FROM session_tags t
 				WHERE t.type = m.type AND t.machine_id = m.machine_id AND t.session_id = m.session_id
 				ORDER BY position)),
-			mt.session_id IS NOT NULL,
-			coalesce(mt.tokens_input, 0), coalesce(mt.tokens_output, 0),
-			coalesce(mt.tokens_cache_read, 0), coalesce(mt.tokens_cache_write, 0),
-			coalesce(mt.cost_usd, 0), coalesce(mt.turns, 0)
+			mt.session_id IS NOT NULL, coalesce(mt.turns, 0),
+			iif(u.session_id IS NULL, mt.tokens_input, u.tokens_input),
+			iif(u.session_id IS NULL, mt.tokens_output, u.tokens_output),
+			iif(u.session_id IS NULL, mt.tokens_cache_read, u.tokens_cache_read),
+			iif(u.session_id IS NULL, mt.tokens_cache_write, u.tokens_cache_write),
+			iif(u.session_id IS NULL, mt.cost_usd, u.cost_usd)
 		FROM session_metadata m
 		JOIN sessions s USING (type, machine_id, session_id)
+		LEFT JOIN session_usage u USING (type, machine_id, session_id)
 		LEFT JOIN session_metrics mt USING (type, machine_id, session_id)
 		LEFT JOIN session_projects p USING (type, machine_id, session_id)
 		ORDER BY s.last_uploaded_at DESC, m.type, m.machine_id, m.session_id`, nil,
@@ -373,13 +435,13 @@ func (s *Store) List(ctx context.Context) ([]metadata.Summary, error) {
 				hasTags, hasMetrics bool
 				tags                string
 				ms                  metadata.MetricsSummary
+				tt                  totals
 			)
-			if err := rows.Scan(&typ, &sm.ID.MachineID, &sm.ID.SessionID, &at, &activityAt, &sm.Name, &sm.AgentVersion,
-				&sm.Scenario, &sm.Project, &hasTags, &tags, &hasMetrics,
-				&ms.Tokens.Input, &ms.Tokens.Output, &ms.Tokens.CacheRead, &ms.Tokens.CacheWrite,
-				&ms.CostUSD, &ms.Turns); err != nil {
+			if err := rows.Scan(append([]any{&typ, &sm.ID.MachineID, &sm.ID.SessionID, &at, &activityAt, &sm.Name, &sm.AgentVersion,
+				&sm.Scenario, &sm.Project, &hasTags, &tags, &hasMetrics, &ms.Turns}, tt.dest()...)...); err != nil {
 				return err
 			}
+			sm.Usage = tt.usage()
 			sm.ID.Type = session.Type(typ)
 			sm.UploadedAt = fromMilli(at)
 			sm.LastActivityAt = fromMilli(activityAt)

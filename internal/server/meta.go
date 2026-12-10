@@ -34,9 +34,26 @@ func (s *Sessions) readMeta(c fiber.Ctx) error {
 
 // metaJSON is the body of the meta route. Absent values are null; lists and maps are never null.
 type metaJSON struct {
-	Metadata      metadataJSON `json:"metadata"`
+	Metadata metadataJSON `json:"metadata"`
+	// Usage is the tokens and cost of the whole session file; null when none is stored.
+	Usage         *usageJSON   `json:"usage"`
 	Metrics       *metricsJSON `json:"metrics"` // null for a session without metrics
 	ParserVersion string       `json:"parserVersion"`
+}
+
+// usageJSON is what a session used: every branch, cache warming, subagents and summaries
+// for uploads since usage is recorded; the current branch's own requests and compactions
+// (the metrics' totals) for metadata stored before.
+type usageJSON struct {
+	Tokens  sessionparser.Tokens `json:"tokens"`
+	CostUSD float64              `json:"costUsd"`
+}
+
+func toUsageJSON(u *metadata.Usage) *usageJSON {
+	if u == nil {
+		return nil
+	}
+	return &usageJSON{Tokens: u.Tokens, CostUSD: u.CostUSD}
 }
 
 type metadataJSON struct {
@@ -104,10 +121,9 @@ type agentErrJSON struct {
 	At      time.Time `json:"at"`
 }
 
-// metricsJSON are the totals; raw samples are not stored, so not answered.
+// metricsJSON are the totals; raw samples are not stored, so not answered. Token and cost
+// totals are in usageJSON.
 type metricsJSON struct {
-	Tokens             sessionparser.Tokens                 `json:"tokens"`
-	CostUSD            float64                              `json:"costUsd"`
 	Turns              int                                  `json:"turns"`
 	Model              sessionparser.ModelMetrics           `json:"model"`
 	Tools              map[string]sessionparser.ToolMetrics `json:"tools"`
@@ -120,7 +136,7 @@ type metricsJSON struct {
 }
 
 func toMetaJSON(m metadata.Meta) metaJSON {
-	out := metaJSON{Metadata: toMetadataJSON(m.Metadata), ParserVersion: m.ParserVersion}
+	out := metaJSON{Metadata: toMetadataJSON(m.Metadata), Usage: toUsageJSON(m.Usage), ParserVersion: m.ParserVersion}
 	if m.Metrics != nil {
 		mt := toMetricsJSON(*m.Metrics)
 		out.Metrics = &mt
@@ -159,8 +175,6 @@ func toMetricsJSON(mt sessionparser.Metrics) metricsJSON {
 	tools := map[string]sessionparser.ToolMetrics{}
 	maps.Copy(tools, mt.Tools)
 	return metricsJSON{
-		Tokens:             mt.Tokens,
-		CostUSD:            mt.CostUSD,
 		Turns:              mt.Turns,
 		Model:              mt.Model,
 		Tools:              tools,

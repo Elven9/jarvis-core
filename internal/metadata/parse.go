@@ -46,7 +46,8 @@ func Parse(r io.Reader, id session.ID) (Meta, error) {
 	if err != nil {
 		return Meta{}, err
 	}
-	return Meta{ID: id, Metadata: p.Metadata, Metrics: p.Metrics, ParserVersion: p.ParserVersion}, nil
+	usage := UsageOf(p.Usage.Total)
+	return Meta{ID: id, Metadata: p.Metadata, Metrics: p.Metrics, Usage: &usage, ParserVersion: p.ParserVersion}, nil
 }
 
 // Parsed is every group the session parser reads from a session file.
@@ -54,7 +55,9 @@ type Parsed struct {
 	ID       session.ID
 	Metadata sessionparser.Metadata
 	// Metrics are the totals and samples; nil when the session has no pi-agent.metrics entry.
-	Metrics             *sessionparser.Metrics
+	Metrics *sessionparser.Metrics
+	// Usage is the tokens and cost of the whole file.
+	Usage               sessionparser.UsageTotals
 	ToolCalls           []sessionparser.ToolCall
 	Subagents           []sessionparser.Subagent
 	Skills              sessionparser.Skills
@@ -79,6 +82,11 @@ func ParseAll(r io.Reader, id session.ID) (Parsed, error) {
 	if p.Metrics, err = s.Metrics(); err != nil {
 		return Parsed{}, invalid("metrics", err)
 	}
+	usage, err := s.UsageTotals()
+	if err != nil {
+		return Parsed{}, invalid("usage", err)
+	}
+	p.Usage = *usage
 	if p.ToolCalls, err = s.ToolCalls(); err != nil {
 		return Parsed{}, invalid("tool calls", err)
 	}

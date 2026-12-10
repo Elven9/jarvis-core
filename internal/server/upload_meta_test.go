@@ -71,8 +71,12 @@ func TestUploadStoresParsedMetadataOfEveryGoldenFile(t *testing.T) {
 			if (got.Metrics == nil) != (want.Metrics == nil) {
 				t.Fatalf("stored metrics = %v, want %v", got.Metrics, want.Metrics)
 			}
-			if got.Metrics != nil && (got.Metrics.Tokens != want.Metrics.Tokens || got.Metrics.CostUSD != want.Metrics.CostUSD || got.Metrics.Turns != want.Metrics.Turns) {
+			if got.Metrics != nil && (!reflect.DeepEqual(got.Metrics.Tokens, want.Metrics.Tokens) || !reflect.DeepEqual(got.Metrics.CostUSD, want.Metrics.CostUSD) ||
+				got.Metrics.Version != want.Metrics.Version || got.Metrics.Turns != want.Metrics.Turns) {
 				t.Errorf("stored metrics totals = %+v, want %+v", got.Metrics, want.Metrics)
+			}
+			if !reflect.DeepEqual(got.Usage, want.Usage) {
+				t.Errorf("stored usage = %+v, want %+v", got.Usage, want.Usage)
 			}
 		})
 	}
@@ -100,6 +104,37 @@ func TestUploadOfSessionWithoutMetricsStoresNullMetrics(t *testing.T) {
 	}
 }
 
+// usageSession has two branches (e2 and e3 answer e1), a cache warming usage entry and a
+// subagent's usage entry, and no metrics.
+const usageSession = validHeader +
+	`{"type":"message","id":"e1","parentId":null,"timestamp":"2026-11-16T09:00:01.000Z","message":{"role":"user","content":"hi","timestamp":1}}` + "\n" +
+	`{"type":"message","id":"e2","parentId":"e1","timestamp":"2026-11-16T09:00:02.000Z","message":{"role":"assistant","content":[{"type":"text","text":"a"}],"provider":"p","model":"m","stopReason":"stop","timestamp":2,"usage":{"input":1,"output":2,"cacheRead":3,"cacheWrite":4,"totalTokens":10,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0.5}}}}` + "\n" +
+	`{"type":"message","id":"e3","parentId":"e1","timestamp":"2026-11-16T09:00:03.000Z","message":{"role":"assistant","content":[{"type":"text","text":"b"}],"provider":"p","model":"m","stopReason":"stop","timestamp":3,"usage":{"input":10,"output":20,"cacheRead":30,"cacheWrite":40,"totalTokens":100,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0.25}}}}` + "\n" +
+	`{"type":"usage","id":"e4","parentId":"e3","timestamp":"2026-11-16T09:00:04.000Z","kind":"cache_warm","provider":"p","model":"m","usage":{"input":100,"output":0,"cacheRead":0,"cacheWrite":400,"totalTokens":500,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0.125}}}` + "\n" +
+	`{"type":"usage","id":"e5","parentId":"e4","timestamp":"2026-11-16T09:00:05.000Z","kind":"subagent","provider":"p","model":"m","note":"a1","usage":{"input":1000,"output":2000,"cacheRead":3000,"cacheWrite":4000,"totalTokens":10000,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":1}}}` + "\n"
+
+func TestUploadStoresUsageOfEveryBranchCacheWarmingAndSubagent(t *testing.T) {
+	env := newSessionsEnv(t)
+	env.putOK(t, "mac", "s1", ndjson, []byte(usageSession))
+	got, err := env.meta(t, "mac", "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := &metadata.Usage{Tokens: sessionparser.Tokens{Input: 1111, Output: 2022, CacheRead: 3033, CacheWrite: 4444}, CostUSD: 1.875}
+	if !reflect.DeepEqual(got.Usage, want) {
+		t.Errorf("usage = %+v, want %+v", got.Usage, want)
+	}
+}
+
+func TestUploadOfSessionWithoutMetricsStillStoresUsage(t *testing.T) {
+	env := newSessionsEnv(t)
+	env.putOK(t, "mac", "s1", ndjson, []byte(usageSession))
+	got, err := env.meta(t, "mac", "s1")
+	if err != nil || got.Metrics != nil || got.Usage == nil {
+		t.Errorf("metadata = %+v, %v; want usage without metrics", got, err)
+	}
+}
+
 func TestUploadRejectsInvalidSessionWith422AndChangesNoRecord(t *testing.T) {
 	cases := map[string]string{
 		"not JSON":             "hello\n",
@@ -110,6 +145,7 @@ func TestUploadRejectsInvalidSessionWith422AndChangesNoRecord(t *testing.T) {
 		"invalid metrics":      validHeader + customEntry("pi-agent.metrics", `{"version":99}`),
 		"invalid scenario":     validHeader + customEntry("pi-agent.scenario", `{"version":99,"name":"demo"}`),
 		"invalid tool calls":   validHeader + orphanToolResult,
+		"invalid usage entry":  validHeader + `{"type":"usage","id":"e1","parentId":null,"timestamp":"2026-11-16T09:00:01.000Z","provider":"p","model":"m","usage":{}}` + "\n",
 		"header ID differs":    strings.Replace(validHeader, `"id":"s1"`, `"id":"s2"`, 1),
 		"header ID long":       strings.Replace(validHeader, `"id":"s1"`, `"id":"`+strings.Repeat("é", 300)+`"`, 1),
 		"header ID other case": strings.Replace(validHeader, `"id":"s1"`, `"id":"S1"`, 1),

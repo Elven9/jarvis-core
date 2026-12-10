@@ -53,6 +53,7 @@ func (s *Sessions) readParsed(c fiber.Ctx) error {
 // maps are never null. JSON values the session holds (tool arguments, details) are as written.
 type parsedJSON struct {
 	Metadata            metadataJSON            `json:"metadata"`
+	Usage               usageJSON               `json:"usage"`   // the whole file's, as the meta route's
 	Metrics             *parsedMetricsJSON      `json:"metrics"` // null for a session without metrics
 	ToolCalls           []toolCallJSON          `json:"toolCalls"`
 	Subagents           []subagentJSON          `json:"subagents"`
@@ -188,6 +189,7 @@ type instructionReadJSON struct {
 func toParsedJSON(p metadata.Parsed) parsedJSON {
 	out := parsedJSON{
 		Metadata:            toMetadataJSON(p.Metadata),
+		Usage:               *toUsageJSON(new(metadata.UsageOf(p.Usage.Total))),
 		ToolCalls:           make([]toolCallJSON, 0, len(p.ToolCalls)),
 		Subagents:           make([]subagentJSON, 0, len(p.Subagents)),
 		Skills:              toSkillsJSON(p.Skills),

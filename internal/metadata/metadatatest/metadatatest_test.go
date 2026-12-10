@@ -51,6 +51,9 @@ func (m *memStore) Get(_ context.Context, id session.ID) (metadata.Meta, error) 
 	if !ok {
 		return metadata.Meta{}, fmt.Errorf("get %s: %w", id, metadata.ErrNotFound)
 	}
+	if meta.Usage == nil {
+		meta.Usage = metadata.UsageFromMetrics(meta.Metrics)
+	}
 	return meta, nil
 }
 
@@ -63,7 +66,10 @@ func (m *memStore) List(ctx context.Context) ([]metadata.Summary, error) {
 		if err != nil {
 			return nil, err
 		}
-		sm := metadata.Summary{ID: id, UploadedAt: rec.LastUploadedAt, LastActivityAt: meta.Metadata.LastActivityAt, Name: meta.Metadata.Name, AgentVersion: meta.Metadata.AgentVersion, Scenario: meta.Metadata.Scenario}
+		sm := metadata.Summary{ID: id, UploadedAt: rec.LastUploadedAt, LastActivityAt: meta.Metadata.LastActivityAt, Name: meta.Metadata.Name, AgentVersion: meta.Metadata.AgentVersion, Scenario: meta.Metadata.Scenario, Usage: meta.Usage}
+		if sm.Usage == nil {
+			sm.Usage = metadata.UsageFromMetrics(meta.Metrics)
+		}
 		if p := meta.Metadata.Project; p != nil {
 			sm.Project = &p.Name
 		}
@@ -71,7 +77,7 @@ func (m *memStore) List(ctx context.Context) ([]metadata.Summary, error) {
 			sm.Tags = append([]string{}, meta.Metadata.Tags.Tags...)
 		}
 		if mt := meta.Metrics; mt != nil {
-			sm.Metrics = &metadata.MetricsSummary{Tokens: mt.Tokens, CostUSD: mt.CostUSD, Turns: mt.Turns}
+			sm.Metrics = &metadata.MetricsSummary{Turns: mt.Turns}
 		}
 		out = append(out, sm)
 	}

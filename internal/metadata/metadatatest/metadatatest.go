@@ -43,6 +43,9 @@ func Run(t *testing.T, newStores func(t *testing.T) Stores) {
 		{"ClearedTagsStayCleared", testClearedTagsStayCleared},
 		{"LocalProjectRoundTrips", testLocalProjectRoundTrips},
 		{"SamplesAreNotStored", testSamplesAreNotStored},
+		{"Version2MetricsRoundTripWithoutTokenTotals", testVersion2MetricsRoundTripWithoutTokenTotals},
+		{"MetaWithoutUsageGetsItsMetricsTotalsAsUsage", testMetaWithoutUsageGetsItsMetricsTotalsAsUsage},
+		{"MetaWithoutUsageOrMetricsTotalsHasNoUsage", testMetaWithoutUsageOrMetricsTotalsHasNoUsage},
 		{"ReplaceLeavesNothingOfThePreviousMeta", testReplaceLeavesNothingOfThePreviousMeta},
 		{"SessionsWithDifferentIDsAreSeparate", testSessionsWithDifferentIDsAreSeparate},
 		{"IDPartsRoundTripUnchanged", testIDPartsRoundTripUnchanged},
@@ -127,6 +130,37 @@ func testSamplesAreNotStored(t *testing.T, s Stores) {
 	}
 }
 
+func testVersion2MetricsRoundTripWithoutTokenTotals(t *testing.T, s Stores) {
+	m := full(t, "mac", "s1")
+	m.Metrics.Version, m.Metrics.Tokens, m.Metrics.CostUSD = 2, nil, nil
+	mustReplace(t, s, m)
+	assertMeta(t, mustGet(t, s, m.ID), m)
+}
+
+// Metadata stored before usage was recorded has no Usage: it reads its metrics' totals.
+func testMetaWithoutUsageGetsItsMetricsTotalsAsUsage(t *testing.T, s Stores) {
+	m := full(t, "mac", "s1")
+	m.Usage = nil
+	mustUpload(t, s, m, t0)
+	want := m
+	want.Usage = &metadata.Usage{Tokens: *m.Metrics.Tokens, CostUSD: *m.Metrics.CostUSD}
+	assertMeta(t, mustGet(t, s, m.ID), want)
+	assertSummaries(t, mustList(t, s), []metadata.Summary{summaryOf(want, t0)})
+}
+
+func testMetaWithoutUsageOrMetricsTotalsHasNoUsage(t *testing.T, s Stores) {
+	m := full(t, "mac", "s1")
+	m.Usage = nil
+	m.Metrics.Version, m.Metrics.Tokens, m.Metrics.CostUSD = 2, nil, nil
+	mustUpload(t, s, m, t0)
+	if got := mustGet(t, s, m.ID); got.Usage != nil {
+		t.Errorf("Usage = %+v, want nil", got.Usage)
+	}
+	if l := mustList(t, s); len(l) != 1 || l[0].Usage != nil {
+		t.Errorf("List = %+v, want one row without usage", l)
+	}
+}
+
 func testReplaceLeavesNothingOfThePreviousMeta(t *testing.T, s Stores) {
 	mustReplace(t, s, full(t, "mac", "s1"))
 	second := minimal(t, "mac", "s1")
@@ -174,7 +208,12 @@ func testGoldenSessionsRoundTrip(t *testing.T, s Stores) {
 			if err != nil {
 				t.Fatalf("Metrics: %v", err)
 			}
-			m := metadata.Meta{ID: id(t, "mac", ps.Header.ID), Metadata: *md, Metrics: metrics, ParserVersion: "v0.1.0"}
+			totals, err := ps.UsageTotals()
+			if err != nil {
+				t.Fatalf("UsageTotals: %v", err)
+			}
+			usage := metadata.UsageOf(totals.Total)
+			m := metadata.Meta{ID: id(t, "mac", ps.Header.ID), Metadata: *md, Metrics: metrics, Usage: &usage, ParserVersion: "v0.1.0"}
 			mustReplace(t, s, m)
 			assertMeta(t, mustGet(t, s, m.ID), m)
 		})
@@ -265,9 +304,10 @@ func testListShowsLatestUploadAndMetadata(t *testing.T, s Stores) {
 	assertSummaries(t, mustList(t, s), []metadata.Summary{summaryOf(reupload, t2), summaryOf(other, t1)})
 }
 
-// summaryOf is the list row of a session uploaded at with metadata m.
+// summaryOf is the list row of a session uploaded at with metadata m (which has the Usage
+// Get returns).
 func summaryOf(m metadata.Meta, at time.Time) metadata.Summary {
-	sm := metadata.Summary{ID: m.ID, UploadedAt: at, LastActivityAt: m.Metadata.LastActivityAt, Name: m.Metadata.Name, AgentVersion: m.Metadata.AgentVersion, Scenario: m.Metadata.Scenario}
+	sm := metadata.Summary{ID: m.ID, UploadedAt: at, LastActivityAt: m.Metadata.LastActivityAt, Name: m.Metadata.Name, AgentVersion: m.Metadata.AgentVersion, Scenario: m.Metadata.Scenario, Usage: m.Usage}
 	if p := m.Metadata.Project; p != nil {
 		sm.Project = &p.Name
 	}
@@ -275,7 +315,7 @@ func summaryOf(m metadata.Meta, at time.Time) metadata.Summary {
 		sm.Tags = append([]string{}, m.Metadata.Tags.Tags...)
 	}
 	if m.Metrics != nil {
-		sm.Metrics = &metadata.MetricsSummary{Tokens: m.Metrics.Tokens, CostUSD: m.Metrics.CostUSD, Turns: m.Metrics.Turns}
+		sm.Metrics = &metadata.MetricsSummary{Turns: m.Metrics.Turns}
 	}
 	return sm
 }
@@ -349,8 +389,9 @@ func full(t *testing.T, machineID, sessionID string) metadata.Meta {
 			Errors: []sessionparser.AgentError{{Message: "extension failed", At: t0.Add(4 * time.Second)}},
 		},
 		Metrics: &sessionparser.Metrics{
-			Tokens:  sessionparser.Tokens{Input: 1200, Output: 340, CacheRead: 5600, CacheWrite: 780},
-			CostUSD: 0.123456,
+			Version: 1,
+			Tokens:  &sessionparser.Tokens{Input: 1200, Output: 340, CacheRead: 5600, CacheWrite: 780},
+			CostUSD: ptr(0.123456),
 			Turns:   7,
 			Model:   sessionparser.ModelMetrics{Calls: 9, TTFTMsP50: ptr(812.5), LatencyMsP50: ptr(2400.25), LatencyMsMax: ptr(9100.0)},
 			Tools: map[string]sessionparser.ToolMetrics{
@@ -369,6 +410,7 @@ func full(t *testing.T, machineID, sessionID string) metadata.Meta {
 			EntryID: "e42",
 			At:      t0.Add(5 * time.Second),
 		},
+		Usage:         &metadata.Usage{Tokens: sessionparser.Tokens{Input: 2500, Output: 910, CacheRead: 48000, CacheWrite: 3100}, CostUSD: 1.234567},
 		ParserVersion: "v0.1.0",
 	}
 }
@@ -431,7 +473,8 @@ func mustGet(t *testing.T, s Stores, sid session.ID) metadata.Meta {
 	return m
 }
 
-// assertMeta checks that got is want as stored: without samples, times compared as
+// assertMeta checks that got is want as stored: without samples or the metadata the store
+// does not keep (labels, thinking levels, parent link), times compared as
 // instants, and nil and empty slices and maps treated alike (except a cleared tag list,
 // which stays a non-nil Tags).
 func assertMeta(t *testing.T, got, want metadata.Meta) {
@@ -447,6 +490,7 @@ func assertMeta(t *testing.T, got, want metadata.Meta) {
 // normalize returns a copy of m in a form that compares with reflect.DeepEqual.
 func normalize(m metadata.Meta) metadata.Meta {
 	md := m.Metadata
+	md.Labels, md.ThinkingLevels, md.Parent = nil, nil, nil
 	md.StartedAt = md.StartedAt.UTC()
 	if md.Tags != nil {
 		tags := *md.Tags

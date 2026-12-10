@@ -107,6 +107,7 @@ func TestReplaceLeavesNoRowsOfThePreviousMeta(t *testing.T) {
 			CacheMisses: []sessionparser.CacheMiss{{Turn: 1}},
 			EntryID:     "e1", At: at,
 		},
+		Usage:         &metadata.Usage{CostUSD: 1},
 		ParserVersion: "v0.1.0",
 	}
 	recordSession(t, db, id)
@@ -116,11 +117,69 @@ func TestReplaceLeavesNoRowsOfThePreviousMeta(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, table := range []string{"session_tags", "session_projects", "session_models", "session_errors", "session_metrics", "session_tool_metrics", "session_cache_misses"} {
+	for _, table := range []string{"session_tags", "session_projects", "session_models", "session_errors", "session_usage", "session_metrics", "session_tool_metrics", "session_cache_misses"} {
 		var n int
 		if err := db.QueryRow("SELECT count(*) FROM " + table).Scan(&n); err != nil || n != 0 {
 			t.Errorf("%s has %d rows (%v), want 0 after replacing with metadata without them", table, n, err)
 		}
+	}
+}
+
+// Metadata stored before usage was recorded keeps its metrics (version 1, with token and cost
+// totals) and reads those totals as its usage until the session's next upload.
+func TestMetadataStoredBeforeUsageReadsItsMetricsTotalsAsUsage(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "jarvis.db")
+	old, err := sql.Open("sqlite3", "file:"+path+"?_foreign_keys=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, err := goose.NewProvider(goose.DialectSQLite3, old, migrations.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.UpTo(t.Context(), 4); err != nil {
+		t.Fatalf("migrate to the v0.4 schema: %v", err)
+	}
+	for _, q := range []string{
+		`INSERT INTO sessions VALUES ('pi', 'mac', 's1', '` + fmt.Sprintf("%064x", 0) + `', 1, 0, 0)`,
+		`INSERT INTO session_metadata (type, machine_id, session_id, parser_version, header_session_id, cwd,
+			started_at, format_version) VALUES ('pi', 'mac', 's1', 'v0.3.0', 's1', '/w', 0, 3)`,
+		`INSERT INTO session_metrics (type, machine_id, session_id, tokens_input, tokens_output, tokens_cache_read,
+			tokens_cache_write, cost_usd, turns, model_calls, compactions, entries, entry_id, at)
+			VALUES ('pi', 'mac', 's1', 1, 2, 3, 4, 0.5, 6, 7, 0, 1, 'e1', 0)`,
+		`INSERT INTO session_tool_metrics VALUES ('pi', 'mac', 's1', 'bash', 2, 0, 1.5, 3)`,
+		`INSERT INTO session_cache_misses VALUES ('pi', 'mac', 's1', 0, 3, 100, 10)`,
+	} {
+		if _, err := old.Exec(q); err != nil {
+			t.Fatalf("store v0.4 rows: %v", err)
+		}
+	}
+	_ = old.Close()
+
+	id, err := session.NewID(session.TypePi, "mac", "s1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := New(openDB(t, path))
+	got, err := s.Get(t.Context(), id)
+	if err != nil {
+		t.Fatalf("Get after migrating: %v", err)
+	}
+	totals := sessionparser.Tokens{Input: 1, Output: 2, CacheRead: 3, CacheWrite: 4}
+	want := metadata.Usage{Tokens: totals, CostUSD: 0.5}
+	if mt := got.Metrics; mt == nil || mt.Version != 1 || mt.Tokens == nil || *mt.Tokens != totals || mt.CostUSD == nil || *mt.CostUSD != 0.5 ||
+		mt.Turns != 6 || mt.Tools["bash"].Calls != 2 || len(mt.CacheMisses) != 1 {
+		t.Errorf("Metrics = %+v, want the stored version 1 metrics with their tools and cache misses", got.Metrics)
+	}
+	if got.Usage == nil || *got.Usage != want {
+		t.Errorf("Usage = %+v, want the metrics totals %+v", got.Usage, want)
+	}
+	l, err := s.List(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(l) != 1 || l[0].Usage == nil || *l[0].Usage != want {
+		t.Errorf("List = %+v, want the row with usage %+v", l, want)
 	}
 }
 
