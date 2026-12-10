@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.5.0](https://github.com/Elven9/jarvis-core/compare/v0.4.0...v0.5.0) (2026-12-10)
+
+
+### ⚠ BREAKING CHANGES
+
+* **server:** metrics.tokens and metrics.costUsd moved to usage.tokens and usage.costUsd in the list, meta and parsed routes.
+
+### Features
+
+* **server:** serve whole-session usage from session-parser v0.5.0 ([65e93bc](https://github.com/Elven9/jarvis-core/commit/65e93bc068e71aa064b600bec710c23f4c7fbb2d))
+
 ## [0.4.0](https://github.com/Elven9/jarvis-core/compare/v0.3.0...v0.4.0) (2026-11-19)
 
 
