@@ -173,15 +173,12 @@ Everything the server stores lives under `JARVIS_DATA_DIR` (for now):
 
 - Plain HTTP, no TLS in the server. It listens on `JARVIS_ADDR`; the port and bind address are chosen when the container is run.
 
-### Docker Compose and Cloudflare Tunnel
+### Docker Compose
 
-`docker-compose.yml` runs two services on a private network: `jarvis` (the server) and `cloudflare-tunnel` (`cloudflared`, pinned to a release, never `latest`).
+`docker-compose.yml` runs one service, `jarvis` (the server), published on `0.0.0.0:8080`: every interface of the host. There is no Cloudflare Tunnel in the compose file any more; anything in front of the server (tunnel, proxy) runs outside it.
 
-- The tunnel's public hostname points at `http://jarvis:8080`. TLS ends at Cloudflare.
-- The server has no auth of its own, so the hostname must be behind a Cloudflare Access application (a service token for clients) before the tunnel goes live.
-- The server is also published on `127.0.0.1:8080` for local access on the host.
-- `TUNNEL_TOKEN` comes from `.env` (git-ignored, from `.env.example`).
-- The `jarvis` image is built locally (`pull_policy: never`) and tagged with the version: `just up` builds `jarvis-core:<version>` and starts both services with it. `just down` stops them; `just logs` follows the logs.
+- The server has no auth of its own, so anyone who can reach the host's port 8080 can use it. Keep the host on a trusted network, or firewall the port.
+- The `jarvis` image is built locally (`pull_policy: never`) and tagged with the version: `just up` builds `jarvis-core:<version>` and starts the service with it. `just down` stops them; `just logs` follows the logs.
 - Data lives in the named volume `jarvis-data`, the same one `just image-run` uses.
 - Moving the data to another server: `just down`, then `just export-volume-data` (writes `backups/jarvis-data-<time>.tgz`, git- and docker-ignored). On the new server, `just import-volume-data <file>` before the first `just up`. File owners (uid 10001) are kept. Export refuses while a container uses the volume; import refuses if the volume already exists.
 
