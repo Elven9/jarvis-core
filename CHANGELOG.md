@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.7.0](https://github.com/Elven9/jarvis-core/compare/v0.6.0...v0.7.0) (2026-12-20)
+
+
+### Features
+
+* **deploy:** add setup.sh to deploy pinned releases on a server ([c94ae6a](https://github.com/Elven9/jarvis-core/commit/c94ae6a17fa62ef03e7f80f74cc633e63850f958))
+
 ## [0.6.0](https://github.com/Elven9/jarvis-core/compare/v0.5.0...v0.6.0) (2026-12-20)
 
 
