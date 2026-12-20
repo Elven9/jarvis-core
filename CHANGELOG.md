@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.6.0](https://github.com/Elven9/jarvis-core/compare/v0.5.0...v0.6.0) (2026-12-20)
+
+
+### ⚠ BREAKING CHANGES
+
+* **compose:** the compose file no longer starts a Cloudflare Tunnel, and the server, which has no auth, listens on every host interface.
+
+### Miscellaneous Chores
+
+* **compose:** drop the tunnel and publish jarvis on 0.0.0.0 ([e88e6b0](https://github.com/Elven9/jarvis-core/commit/e88e6b0877fa3994aaa653bda121ef8467e09898))
+
 ## [0.5.0](https://github.com/Elven9/jarvis-core/compare/v0.4.0...v0.5.0) (2026-12-10)
 
 
