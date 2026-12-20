@@ -3,13 +3,15 @@
 # The server has no auth of its own: anyone who can reach the host's port 8080 can use it.
 # Keep the host on a trusted network, or firewall the port.
 #
-# Start with `just up`: it builds jarvis-core:<version> and sets IMAGE_TAG to it.
+# Locally, start with `just up`: it builds jarvis-core:<version> and sets IMAGE_TAG to it.
+# On a server, deploy/setup.sh runs it from a deployment folder whose .env pins
+# JARVIS_VERSION (see docs/deploy.md); IMAGE_TAG, when set, wins.
 name: jarvis-core
 
 services:
   jarvis:
-    # Built locally by `just image`; never pulled.
-    image: jarvis-core:${IMAGE_TAG:?set IMAGE_TAG, or start with just up}
+    # Built locally by `just image` or deploy/setup.sh; never pulled.
+    image: jarvis-core:${IMAGE_TAG:-${JARVIS_VERSION:?set JARVIS_VERSION in .env, or start with just up}}
     pull_policy: never
     container_name: jarvis-core
     restart: unless-stopped
